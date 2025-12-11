@@ -1,0 +1,236 @@
+--[[ 
+    FE Linked Sword Script - Server Side
+    Criado por: Fe mods
+]]
+
+local Tool = script.Parent
+local Remote = Tool:WaitForChild("CombatEvent")
+local Debris = game:GetService("Debris")
+
+-- Configurações de Dano
+local DAMAGE_SLASH = 10
+local DAMAGE_LUNGE = 25
+local PARRY_WINDOW = 0.5 -- Tempo que o parry fica ativo
+
+-- Sons (Opcional)
+local SwordSound = Instance.new("Sound")
+SwordSound.SoundId = "rbxassetid://12222216" -- Som clássico
+SwordSound.Parent = Tool.Handle
+
+-- Gerenciar Hitbox
+local function CreateHitbox(Character, Range, DamageType)
+    local Handle = Tool.Handle
+    local Hitbox = Instance.new("Part")
+    Hitbox.Size = Vector3.new(4, 4, 4)
+    Hitbox.CFrame = Handle.CFrame * CFrame.new(0, 0, -2)
+    Hitbox.Transparency = 1
+    Hitbox.CanCollide = false
+    Hitbox.Parent = workspace
+    Debris:AddItem(Hitbox, 0.1) -- Hitbox dura pouco tempo
+
+    local TouchedList = {}
+
+    Hitbox.Touched:Connect(function(hit)
+        local EnemyChar = hit.Parent
+        local EnemyHum = EnemyChar:FindFirstChild("Humanoid")
+        
+        if EnemyHum and EnemyChar ~= Character and not TouchedList[EnemyChar] then
+            TouchedList[EnemyChar] = true
+            
+            -- Verificar Parry
+            if EnemyChar:GetAttribute("IsParrying") == true then
+                -- O INIMIGO DEU PARRY!
+                -- Efeito de faísca/bloqueio
+                local Spark = Instance.new("Sparkles")
+                Spark.Parent = hit
+                Debris:AddItem(Spark, 0.5)
+                
+                -- Atordoar o atacante (Self)
+                local AttackerHum = Character:FindFirstChild("Humanoid")
+                if AttackerHum then
+                    AttackerHum:TakeDamage(0) -- Não toma dano, mas avisa
+                    -- Aqui você pode adicionar lógica de Stun (diminuir WalkSpeed)
+                    print("ATAQUE BLOQUEADO! Parry com sucesso.")
+                end
+            else
+                -- ACERTOU O INIMIGO
+                SwordSound:Play()
+                local Damage = (DamageType == "Lunge") and DAMAGE_LUNGE or DAMAGE_SLASH
+                EnemyHum:TakeDamage(Damage)
+                
+                -- Knockback leve
+                local HRP = EnemyChar:FindFirstChild("HumanoidRootPart")
+                if HRP then
+                    local Push = Instance.new("BodyVelocity")
+                    Push.Velocity = Character.HumanoidRootPart.CFrame.LookVector * 10
+                    Push.MaxForce = Vector3.new(10000, 0, 10000)
+                    Push.Parent = HRP
+                    Debris:AddItem(Push, 0.2)
+                end
+            end
+        end
+    end)
+end
+
+Remote.OnServerEvent:Connect(function(Player, Action, Arg)
+    local Character = Player.Character
+    if not Character then return end
+
+    if Action == "Attack" then
+        -- Arg é o tipo de ataque (Slash ou Lunge)
+        CreateHitbox(Character, 5, Arg)
+        
+    elseif Action == "Block" then
+        -- Arg é true (iniciou block) ou false (parou)
+        if Arg == true then
+            Character:SetAttribute("IsParrying", true)
+            
+            -- VFX de Escudo (Opcional)
+            local Highlight = Instance.new("Highlight")
+            Highlight.Name = "ParryShield"
+            Highlight.FillColor = Color3.fromRGB(100, 200, 255)
+            Highlight.OutlineTransparency = 1
+            Highlight.FillTransparency = 0.5
+            Highlight.Parent = Character
+            Debris:AddItem(Highlight, 0.5) -- Dura o tempo do parry
+            
+        else
+            Character:SetAttribute("IsParrying", false)
+            local shield = Character:FindFirstChild("ParryShield")
+            if shield then shield:Destroy() end
+        end
+    end
+end)
+
+
+
+
+
+
+--[[ 
+    FE Linked Sword Script - Client Side (Mobile Support)
+    Criado por: Fe mods
+]]
+
+local ContextActionService = game:GetService("ContextActionService")
+local Players = game:GetService("Players")
+local Debris = game:GetService("Debris")
+
+local Player = Players.LocalPlayer
+local Character = Player.Character or Player.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local Tool = script.Parent
+local Remote = Tool:WaitForChild("CombatEvent")
+
+-- Configurações
+local Cooldown = false
+local IsParrying = false
+local Combo = 1
+
+-- Nomes das Ações (para o celular)
+local ACTION_ATTACK = "SwordAttack"
+local ACTION_PARRY = "SwordBlock"
+
+-- Animações
+local SlashAnim = Instance.new("Animation")
+SlashAnim.AnimationId = "rbxassetid://204062532"
+local LungeAnim = Instance.new("Animation")
+LungeAnim.AnimationId = "rbxassetid://186934658"
+
+local BlockAnimID = "rbxassetid://507770239" 
+local BlockAnim = Instance.new("Animation")
+BlockAnim.AnimationId = BlockAnimID
+
+-- Carregar Animações
+local TrackSlash = Humanoid:LoadAnimation(SlashAnim)
+local TrackLunge = Humanoid:LoadAnimation(LungeAnim)
+local TrackBlock = Humanoid:LoadAnimation(BlockAnim)
+
+Tool.Equipped:Connect(function()
+    Character = Player.Character
+    Humanoid = Character:WaitForChild("Humanoid")
+    -- Carrega as animações novamente para garantir que funcionem após respawn
+    TrackSlash = Humanoid:LoadAnimation(SlashAnim)
+    TrackLunge = Humanoid:LoadAnimation(LungeAnim)
+    TrackBlock = Humanoid:LoadAnimation(BlockAnim)
+    
+    -- Ativar Botões Mobile
+    BindActions()
+end)
+
+Tool.Unequipped:Connect(function()
+    -- Remover Botões Mobile ao desequipar
+    UnbindActions()
+end)
+
+-- Lógica de Combate
+local function Attack()
+    if Cooldown or IsParrying then return end
+    Cooldown = true
+    
+    if Combo == 1 then
+        TrackSlash:Play()
+        Remote:FireServer("Attack", "Slash")
+        Combo = 2
+    else
+        TrackLunge:Play()
+        Remote:FireServer("Attack", "Lunge")
+        Combo = 1
+    end
+    
+    task.wait(0.5)
+    Cooldown = false
+end
+
+local function Parry()
+    if Cooldown or IsParrying then return end
+    IsParrying = true
+    Cooldown = true
+    
+    TrackBlock:Play()
+    Remote:FireServer("Block", true)
+    
+    task.wait(0.5) 
+    
+    Remote:FireServer("Block", false)
+    IsParrying = false
+    TrackBlock:Stop()
+    
+    task.wait(1)
+    Cooldown = false
+end
+
+-- Gerenciador de Ações (Input)
+local function HandleAction(actionName, inputState, inputObject)
+    if inputState == Enum.UserInputState.Begin then
+        if actionName == ACTION_ATTACK then
+            Attack()
+        elseif actionName == ACTION_PARRY then
+            Parry()
+        end
+    end
+end
+
+-- Função para Criar os Botões
+function BindActions()
+    -- Botão de Ataque (Funciona com Clique Esquerdo e Toque na tela/Botão)
+    -- O 'true' cria o botão na tela do celular
+    ContextActionService:BindAction(ACTION_ATTACK, HandleAction, true, Enum.UserInputType.MouseButton1, Enum.UserInputType.Touch)
+    ContextActionService:SetTitle(ACTION_ATTACK, "Atacar") -- Texto do botão
+    
+    -- Botão de Parry (Funciona com a tecla F e Botão no celular)
+    ContextActionService:BindAction(ACTION_PARRY, HandleAction, true, Enum.KeyCode.F)
+    ContextActionService:SetTitle(ACTION_PARRY, "Parry") -- Texto do botão
+    
+    -- Ajuste visual opcional (deixa o botão de Parry azulzinho para diferenciar)
+    local parryButton = ContextActionService:GetButton(ACTION_PARRY)
+    if parryButton then
+        parryButton.Size = UDim2.new(0, 50, 0, 50) -- Tamanho do botão
+        -- O Roblox posiciona automaticamente acima do pulo, mas você pode ajustar se quiser
+    end
+end
+
+function UnbindActions()
+    ContextActionService:UnbindAction(ACTION_ATTACK)
+    ContextActionService:UnbindAction(ACTION_PARRY)
+end
